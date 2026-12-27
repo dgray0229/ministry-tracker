@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { 
   View, 
   Text, 
@@ -12,6 +12,8 @@ import {
 } from 'react-native';
 import * as Location from 'expo-location';
 import * as Haptics from 'expo-haptics';
+import * as Notifications from 'expo-notifications';
+import * as Calendar from 'expo-calendar';
 import { 
   Users, 
   MapPin, 
@@ -23,7 +25,9 @@ import {
   Navigation,
   Map,
   Home,
-  RotateCcw
+  RotateCcw,
+  Bell,
+  Calendar as CalendarIcon
 } from 'lucide-react-native';
 import { useDataStore, ReturnVisit } from '../store/useDataStore';
 import { useSettingsStore } from '../store/useSettingsStore';
@@ -32,6 +36,15 @@ import { GlassCard } from '../components/GlassCard';
 import { GlassButton } from '../components/GlassButton';
 import { GlassInput } from '../components/GlassInput';
 import { COLORS } from '../theme';
+
+// Setup local notification handler for instant banner delivery
+Notifications.setNotificationHandler({
+  handleNotification: async () => ({
+    shouldShowAlert: true,
+    shouldPlaySound: true,
+    shouldBadge: true,
+  }),
+});
 
 export default function ExploreScreen() {
   const { theme, notAtHomeCount, setNotAtHomeCount } = useSettingsStore();
@@ -59,6 +72,12 @@ export default function ExploreScreen() {
   const [historyNotes, setHistoryNotes] = useState('');
   const [historyPlaced, setHistoryPlaced] = useState('');
 
+  // Notifications & Calendar scheduling form
+  const [scheduleDaysOffset, setScheduleDaysOffset] = useState<number>(7); // Default 1 week out
+  const [scheduleHour, setScheduleHour] = useState<number>(10); // Default 10:00 AM preaching hour
+  const [addToPhoneCalendar, setAddToPhoneCalendar] = useState<boolean>(true);
+  const [isSchedulingNotification, setIsSchedulingNotification] = useState(false);
+
   // Haptic trigger helper
   const triggerHaptic = () => {
     if (Platform.OS !== 'web') {
@@ -66,7 +85,7 @@ export default function ExploreScreen() {
     }
   };
 
-  // Not-at-Home Counter Handlers
+  // Tally Counter
   const handleIncrementNotAtHome = async () => {
     triggerHaptic();
     await setNotAtHomeCount(notAtHomeCount + 1);
@@ -203,6 +222,85 @@ export default function ExploreScreen() {
     }
   };
 
+  // --- Push Notifications & Phone Calendar Scheduling Engine ---
+  const handleScheduleReminder = async () => {
+    if (!selectedRV) return;
+    setIsSchedulingNotification(true);
+    triggerHaptic();
+
+    try {
+      // 1. Compute Trigger Date & Time
+      const triggerTime = new Date();
+      triggerTime.setDate(triggerTime.getDate() + scheduleDaysOffset);
+      triggerTime.setHours(scheduleHour, 0, 0, 0);
+
+      const formattedDate = triggerTime.toISOString().split('T')[0];
+      const formattedTime = `${scheduleHour}:00 ${scheduleHour >= 12 ? 'PM' : 'AM'}`;
+
+      // 2. Request Local Notifications Permission
+      const { status: pushStatus } = await Notifications.requestPermissionsAsync();
+      if (pushStatus === 'granted') {
+        // Schedule standard local OS push notification
+        await Notifications.scheduleNotificationAsync({
+          content: {
+            title: '📖 Ministry Return Visit Reminder',
+            body: `Reminder: You scheduled a return visit with ${selectedRV.name} today at ${selectedRV.address}!`,
+            sound: true,
+            data: { visitId: selectedRV.id },
+          },
+          trigger: triggerTime,
+        });
+      }
+
+      // 3. Write to Native Calendar (Apple Calendar / Google Calendar) if checked
+      if (addToPhoneCalendar && Platform.OS !== 'web') {
+        const { status: calStatus } = await Calendar.requestCalendarPermissionsAsync();
+        
+        if (calStatus === 'granted') {
+          // Find active calendars that allow writing events
+          const calendars = await Calendar.getCalendarsAsync(Calendar.EntityTypes.EVENT);
+          const defaultCalendar = calendars.find(c => c.allowsModifications) || calendars[0];
+
+          if (defaultCalendar) {
+            const startDate = new Date(triggerTime);
+            const endDate = new Date(triggerTime);
+            endDate.setHours(endDate.getHours() + 1); // 1 hour event duration
+
+            // Create Event natively with 30-minute relative alarm trigger!
+            await Calendar.createEventAsync(defaultCalendar.id, {
+              title: `📖 Return Visit - ${selectedRV.name}`,
+              startDate,
+              endDate,
+              location: selectedRV.address,
+              notes: `Ministry visit scheduled from MyTime app. Discuss: ${selectedRV.publicationsPlaced.join(', ') || 'Bible topic'}`,
+              alarms: [{ relativeOffset: -30 }], // 30 minutes before relative alarm trigger!
+            });
+          }
+        } else {
+          Alert.alert('Calendar Permission Denied', 'Local push alerts will trigger, but calendar events could not be created.');
+        }
+      }
+
+      // 4. Update data store schedule
+      await updateReturnVisit(selectedRV.id, {
+        scheduledDate: `${formattedDate} at ${formattedTime}`,
+      });
+
+      // Refresh detailed view
+      setSelectedRV(prev => prev ? { ...prev, scheduledDate: `${formattedDate} at ${formattedTime}` } : null);
+
+      Alert.alert(
+        'Reminder Scheduled',
+        `Successfully set alert for ${selectedRV.name} on ${formattedDate} at ${formattedTime}!`
+      );
+    } catch (e) {
+      console.error(e);
+      Alert.alert('Scheduling Failed', 'Failed to schedule local calendar reminder.');
+    } finally {
+      setIsSchedulingNotification(false);
+    }
+  };
+
   const filteredRVs = returnVisits.filter(rv => 
     rv.name.toLowerCase().includes(searchQuery.toLowerCase()) || 
     rv.address.toLowerCase().includes(searchQuery.toLowerCase())
@@ -230,7 +328,7 @@ export default function ExploreScreen() {
           </View>
         </View>
 
-        {/* Quick Win: Territory Not-at-Home Counter Card */}
+        {/* Territory Not-at-Home Counter Card */}
         <GlassCard style={styles.notAtHomeCard}>
           <View style={styles.notAtHomeHeader}>
             <Home size={18} color={currentColors.accentCyan} />
@@ -442,6 +540,105 @@ export default function ExploreScreen() {
               <Text style={styles.navLauncherText}>Get Maps Directions</Text>
             </TouchableOpacity>
 
+            {/* Push Notifications & Phone Calendar scheduling builder widget */}
+            <View style={styles.notificationSchedulingBlock}>
+              <View style={styles.schedulerHeader}>
+                <Bell size={16} color={currentColors.accentCyan} />
+                <Text style={[styles.schedulerTitle, { color: currentColors.textPrimary }]}>
+                  Schedule Return Visit Alert
+                </Text>
+              </View>
+              
+              {selectedRV.scheduledDate ? (
+                <Text style={[styles.activeScheduleText, { color: currentColors.accentPurple }]}>
+                  📅 Scheduled for: {selectedRV.scheduledDate}
+                </Text>
+              ) : (
+                <Text style={[styles.activeScheduleText, { color: currentColors.textSecondary }]}>
+                  No active push notification reminder scheduled.
+                </Text>
+              )}
+
+              {/* Offset Days Selector */}
+              <View style={styles.scheduleControls}>
+                <Text style={[styles.scheduleOffsetLabel, { color: currentColors.textSecondary }]}>Interval Days:</Text>
+                <View style={styles.offsetControls}>
+                  <TouchableOpacity 
+                    onPress={() => setScheduleDaysOffset(Math.max(1, scheduleDaysOffset - 1))}
+                    style={[styles.offsetBtn, { borderColor: currentColors.glassBorder }]}
+                  >
+                    <Minus size={14} color={currentColors.textPrimary} />
+                  </TouchableOpacity>
+                  <Text style={[styles.offsetValText, { color: currentColors.textPrimary }]}>
+                    {scheduleDaysOffset}d ({Math.round(scheduleDaysOffset / 7)}w)
+                  </Text>
+                  <TouchableOpacity 
+                    onPress={() => setScheduleDaysOffset(scheduleDaysOffset + 1)}
+                    style={[styles.offsetBtn, { borderColor: currentColors.glassBorder }]}
+                  >
+                    <Plus size={14} color={currentColors.textPrimary} />
+                  </TouchableOpacity>
+                </View>
+              </View>
+
+              {/* Precise Preaching Hour Selector */}
+              <View style={styles.scheduleControls}>
+                <Text style={[styles.scheduleOffsetLabel, { color: currentColors.textSecondary }]}>Start Hour:</Text>
+                <View style={styles.offsetControls}>
+                  <TouchableOpacity 
+                    onPress={() => setScheduleHour(Math.max(6, scheduleHour - 1))}
+                    style={[styles.offsetBtn, { borderColor: currentColors.glassBorder }]}
+                  >
+                    <Minus size={14} color={currentColors.textPrimary} />
+                  </TouchableOpacity>
+                  <Text style={[styles.offsetValText, { color: currentColors.textPrimary }]}>
+                    {scheduleHour}:00 {scheduleHour >= 12 ? 'PM' : 'AM'}
+                  </Text>
+                  <TouchableOpacity 
+                    onPress={() => setScheduleHour(Math.min(21, scheduleHour + 1))}
+                    style={[styles.offsetBtn, { borderColor: currentColors.glassBorder }]}
+                  >
+                    <Plus size={14} color={currentColors.textPrimary} />
+                  </TouchableOpacity>
+                </View>
+              </View>
+
+              {/* Add to native phone calendar toggler */}
+              {Platform.OS !== 'web' && (
+                <View style={switchStyles.switchRow}>
+                  <Text style={[switchStyles.switchLabel, { color: currentColors.textSecondary }]}>
+                    Add to Phone Native Calendar
+                  </Text>
+                  <TouchableOpacity 
+                    onPress={() => setAddToPhoneCalendar(!addToPhoneCalendar)}
+                    style={[
+                      switchStyles.checkbox, 
+                      { 
+                        borderColor: currentColors.glassBorder,
+                        backgroundColor: addToPhoneCalendar ? currentColors.accentCyan : 'transparent' 
+                      }
+                    ]}
+                  >
+                    {addToPhoneCalendar && <Check size={14} color="#FFF" />}
+                  </TouchableOpacity>
+                </View>
+              )}
+
+              {isSchedulingNotification ? (
+                <ActivityIndicator size="small" color={currentColors.accentCyan} style={{ marginVertical: 10 }} />
+              ) : (
+                <TouchableOpacity 
+                  onPress={handleScheduleReminder}
+                  style={[styles.scheduleAlertBtn, { borderColor: currentColors.glassBorder }]}
+                >
+                  <CalendarIcon size={15} color={currentColors.textPrimary} style={{ marginRight: 6 }} />
+                  <Text style={{ color: currentColors.textPrimary, fontSize: 13, fontWeight: '600' }}>
+                    {selectedRV.scheduledDate ? 'Update Scheduled Alert' : 'Schedule Push Alert'}
+                  </Text>
+                </TouchableOpacity>
+              )}
+            </View>
+
             <View style={styles.historySection}>
               <View style={styles.historyHeadingRow}>
                 <Text style={[styles.sectionHeading, { color: currentColors.textPrimary }]}>Visit Logs</Text>
@@ -579,6 +776,7 @@ const switchStyles = StyleSheet.create({
   switchLabel: {
     fontSize: 14,
     fontWeight: '600',
+    flex: 1,
   },
   checkbox: {
     width: 24,
@@ -613,7 +811,7 @@ const styles = StyleSheet.create({
     fontWeight: '800',
   },
   
-  // Quick Win: Not-at-Home Card Styles
+  // Not-at-Home Card Styles
   notAtHomeCard: {
     marginBottom: 20,
     padding: 16,
@@ -679,6 +877,7 @@ const styles = StyleSheet.create({
     borderRadius: 14,
     alignItems: 'center',
     justifyContent: 'center',
+    shadowColor: '#000',
     shadowOffset: { width: 0, height: 6 },
     shadowOpacity: 0.25,
     shadowRadius: 10,
@@ -769,6 +968,66 @@ const styles = StyleSheet.create({
     fontSize: 11,
     marginTop: 10,
     textAlign: 'center',
+  },
+
+  // Notification Scheduling Block
+  notificationSchedulingBlock: {
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.06)',
+    backgroundColor: 'rgba(255,255,255,0.01)',
+    padding: 14,
+    marginBottom: 20,
+  },
+  schedulerHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginBottom: 8,
+  },
+  schedulerTitle: {
+    fontSize: 13,
+    fontWeight: '700',
+    marginLeft: 6,
+  },
+  activeScheduleText: {
+    fontSize: 12,
+    marginVertical: 4,
+    fontWeight: '600',
+  },
+  scheduleControls: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginVertical: 8,
+  },
+  scheduleOffsetLabel: {
+    fontSize: 13,
+  },
+  offsetControls: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderRadius: 10,
+    borderWidth: 0.5,
+    borderColor: 'rgba(255,255,255,0.06)',
+    backgroundColor: 'rgba(255,255,255,0.01)',
+  },
+  offsetBtn: {
+    padding: 8,
+  },
+  offsetValText: {
+    fontSize: 13,
+    fontWeight: '700',
+    paddingHorizontal: 12,
+  },
+  scheduleAlertBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingVertical: 10,
+    borderRadius: 12,
+    borderWidth: 1,
+    backgroundColor: 'rgba(255,255,255,0.02)',
+    marginTop: 6,
   },
   
   // Search Bar
