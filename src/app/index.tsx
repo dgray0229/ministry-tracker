@@ -32,7 +32,7 @@ import {
   Bookmark,
   Check,
 } from 'lucide-react-native';
-import { auth } from '../config/firebase';
+import { auth, firebaseConfigError, firebaseReady } from '../config/firebase';
 import { useSettingsStore, MinistryRole } from '../store/useSettingsStore';
 import { useDataStore, ServiceLog } from '../store/useDataStore';
 import { FluidBackground } from '../components/FluidBackground';
@@ -150,6 +150,10 @@ export default function HomeScreen() {
   }, [loadSettings, loadLocalData]);
 
   useEffect(() => {
+    if (!auth) {
+      setIsAuthenticated(false);
+      return;
+    }
     const unsubscribe = onAuthStateChanged(auth, (user) => {
       if (user) {
         setIsAuthenticated(true);
@@ -206,6 +210,10 @@ export default function HomeScreen() {
   };
 
   const handleAuth = async () => {
+    if (!firebaseReady || !auth) {
+      setAuthError('');
+      return;
+    }
     if (!email.trim() || !password) {
       setAuthError('Enter an email and password.');
       return;
@@ -228,7 +236,7 @@ export default function HomeScreen() {
 
   const handleSignOut = async () => {
     try {
-      if (auth.currentUser) await signOut(auth);
+      if (auth?.currentUser) await signOut(auth);
       setIsOfflineOverride(false);
       setIsAuthenticated(false);
     } catch (error: any) {
@@ -400,7 +408,7 @@ export default function HomeScreen() {
   };
 
   const handleManualSyncPush = async () => {
-    const user = auth.currentUser;
+    const user = auth?.currentUser;
     if (!user) {
       showAlert('Sign in required', 'Please sign in to enable database sync.');
       return;
@@ -474,6 +482,7 @@ export default function HomeScreen() {
               <Text style={[styles.authCardTitle, { color: currentColors.textPrimary }]}>
                 {isLoginMode ? 'Welcome Back' : 'Create Account'}
               </Text>
+              {firebaseConfigError ? <Text style={styles.errorText}>{firebaseConfigError}</Text> : null}
               {authError ? <Text style={styles.errorText}>{authError}</Text> : null}
               {!isLoginMode && (
                 <GlassInput
@@ -534,14 +543,14 @@ export default function HomeScreen() {
         <View style={styles.headerRow}>
           <View>
             <Text style={[styles.greetingText, { color: currentColors.textPrimary }]}>
-              Hello, {displayName || auth.currentUser?.email?.split('@')[0] || 'Publisher'}
+              Hello, {displayName || auth?.currentUser?.email?.split('@')[0] || 'Publisher'}
             </Text>
             <Text style={[styles.roleBadge, { color: currentColors.accentCyan }]}>
               {role.toUpperCase().replace(/-/g, ' ')}
             </Text>
           </View>
           <View style={styles.headerActions}>
-            {auth.currentUser ? (
+            {auth?.currentUser ? (
               <TouchableOpacity onPress={handleManualSyncPush} style={styles.syncStatusBadge}>
                 <View style={[styles.statusIndicatorDot, { backgroundColor: isSyncingData ? '#F59E0B' : '#10B981' }]} />
                 <CloudLightning size={16} color={currentColors.textSecondary} />
