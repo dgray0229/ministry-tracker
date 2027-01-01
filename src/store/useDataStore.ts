@@ -14,6 +14,17 @@ import { db, auth } from '../config/firebase';
 import { normalizeLog, normalizeReturnVisit } from '../lib/ministry';
 import type { BackupPayload } from '../lib/backup';
 
+function signedInUser() {
+  return auth?.currentUser ?? null;
+}
+
+function requireDb() {
+  if (!db) {
+    throw new Error('Firebase is not configured.');
+  }
+  return db;
+}
+
 export interface ServiceLog {
   id: string;
   date: string; // YYYY-MM-DD
@@ -135,23 +146,24 @@ async function persistMonthReports(monthReports: Record<string, MonthReport>) {
 }
 
 async function syncDoc(path: string[], id: string, data: object) {
-  const user = auth.currentUser;
-  if (!user) return;
+  const user = signedInUser();
+  if (!user || !db) return;
   await setDoc(doc(db, 'users', user.uid, path[0], id), data);
 }
 
 async function deleteRemote(collectionName: string, id: string) {
-  const user = auth.currentUser;
-  if (!user) return;
+  const user = signedInUser();
+  if (!user || !db) return;
   await deleteDoc(doc(db, 'users', user.uid, collectionName, id));
 }
 
 async function replaceRemoteCollection(userId: string, collectionName: string, items: { id: string }[]) {
-  const existing = await getDocs(query(collection(db, 'users', userId, collectionName)));
-  const batch = writeBatch(db);
+  const firestore = requireDb();
+  const existing = await getDocs(query(collection(firestore, 'users', userId, collectionName)));
+  const batch = writeBatch(firestore);
   existing.forEach((item) => batch.delete(item.ref));
   items.forEach((item) => {
-    batch.set(doc(db, 'users', userId, collectionName, item.id), item);
+    batch.set(doc(firestore, 'users', userId, collectionName, item.id), item);
   });
   await batch.commit();
 }
@@ -420,8 +432,8 @@ export const useDataStore = create<DataState>((set, get) => {
       await persistTerritories(territories);
       await persistMonthReports(monthReports);
 
-      const user = auth.currentUser;
-      if (user) {
+      const user = signedInUser();
+      if (user && db) {
         await replaceRemoteCollection(user.uid, 'service_logs', logs);
         await replaceRemoteCollection(user.uid, 'return_visits', returnVisits);
         await replaceRemoteCollection(user.uid, 'territories', territories);
@@ -439,6 +451,12 @@ export const useDataStore = create<DataState>((set, get) => {
       if (unsubscribeTerritories) unsubscribeTerritories();
       if (unsubscribeMonths) unsubscribeMonths();
 
+      if (!db) {
+        set({ isLoading: false });
+        return () => undefined;
+      }
+
+      const firestore = db;
       set({ isLoading: true });
 
       const applySnapshot = async <T,>(
@@ -459,7 +477,7 @@ export const useDataStore = create<DataState>((set, get) => {
       };
 
       unsubscribeLogs = onSnapshot(
-        query(collection(db, 'users', userId, 'service_logs')),
+        query(collection(firestore, 'users', userId, 'service_logs')),
         async (snapshot) => {
           await applySnapshot(
             snapshot as any,
@@ -472,7 +490,7 @@ export const useDataStore = create<DataState>((set, get) => {
       );
 
       unsubscribeRVs = onSnapshot(
-        query(collection(db, 'users', userId, 'return_visits')),
+        query(collection(firestore, 'users', userId, 'return_visits')),
         async (snapshot) => {
           await applySnapshot(
             snapshot as any,
@@ -489,7 +507,7 @@ export const useDataStore = create<DataState>((set, get) => {
       );
 
       unsubscribeTerritories = onSnapshot(
-        query(collection(db, 'users', userId, 'territories')),
+        query(collection(firestore, 'users', userId, 'territories')),
         async (snapshot) => {
           await applySnapshot(snapshot as any, (territories) => set({ territories }), persistTerritories);
         },
@@ -497,7 +515,7 @@ export const useDataStore = create<DataState>((set, get) => {
       );
 
       unsubscribeMonths = onSnapshot(
-        query(collection(db, 'users', userId, 'month_reports')),
+        query(collection(firestore, 'users', userId, 'month_reports')),
         async (snapshot) => {
           const monthReports: Record<string, MonthReport> = {};
           snapshot.forEach((item) => {

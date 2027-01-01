@@ -10,7 +10,11 @@ This is an [Expo](https://expo.dev) project created with [`create-expo-app`](htt
    npm install
    ```
 
-2. Start the app
+2. Configure Firebase (required for email sign-in)
+
+   Copy `.env.example` to `.env` and paste the web app config from Firebase project `my-ministry-fa976` (Console → Project settings → Your apps). Enable Email/Password under Authentication → Sign-in method. Restart Expo after saving `.env`. Offline skip still works without these values; sign-in does not.
+
+3. Start the app
 
    ```bash
    npx expo start
