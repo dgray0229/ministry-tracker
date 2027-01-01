@@ -189,7 +189,15 @@ export const useSettingsStore = create<SettingsState>((set, get) => ({
         stopwatchAccumulatedTime: savedStopwatchAccumulated ? Number(savedStopwatchAccumulated) : 0,
         notAtHomeCount: savedNotAtHomes ? Number(savedNotAtHomes) : 0,
         leftoverMinutes: savedLeftover ? Number(savedLeftover) : 0,
-        submittedMonths: savedSubmitted ? JSON.parse(savedSubmitted) : [],
+        submittedMonths: (() => {
+          if (!savedSubmitted) return [];
+          try {
+            const parsed = JSON.parse(savedSubmitted);
+            return Array.isArray(parsed) ? parsed : [];
+          } catch {
+            return [];
+          }
+        })(),
         appLockEnabled: savedAppLock === 'true',
         monthEndReminderEnabled: savedReminder !== 'false',
       });

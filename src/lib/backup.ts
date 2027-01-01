@@ -51,8 +51,13 @@ export async function pickBackupJson(): Promise<string | null> {
 }
 
 export function parseBackupPayload(raw: string): BackupPayload {
-  const parsed = JSON.parse(raw);
-  if (!parsed || !Array.isArray(parsed.logs) || !Array.isArray(parsed.returnVisits)) {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    throw new Error('Invalid JSON syntax. Ensure the backup code is copied correctly.');
+  }
+  if (!parsed || typeof parsed !== 'object' || !Array.isArray((parsed as BackupPayload).logs) || !Array.isArray((parsed as BackupPayload).returnVisits)) {
     throw new Error('Invalid backup format. Missing logs or returnVisits arrays.');
   }
   return parsed as BackupPayload;

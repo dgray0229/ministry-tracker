@@ -173,7 +173,6 @@ export default function ReportsScreen() {
     try {
       await applyRestore(importJsonString);
     } catch (e: any) {
-      console.error(e);
       showAlert('Import Failed', e?.message || 'Invalid JSON syntax. Ensure the backup code is copied correctly.');
     }
   };
@@ -184,7 +183,6 @@ export default function ReportsScreen() {
       if (!raw) return;
       await applyRestore(raw);
     } catch (e: any) {
-      console.error(e);
       showAlert('Import Failed', e?.message || 'Unable to read that backup file.');
     }
   };
