@@ -1,10 +1,10 @@
 import React, { useState } from 'react';
-import { TextInput, StyleSheet, TextInputProps, StyleProp, ViewStyle, Platform, View } from 'react-native';
+import { TextInput, StyleSheet, TextInputProps, StyleProp, ViewStyle, TextStyle, Platform, View } from 'react-native';
 import { useSettingsStore } from '../store/useSettingsStore';
 import { COLORS } from '../theme';
 
 interface GlassInputProps extends TextInputProps {
-  style?: StyleProp<ViewStyle>;
+  style?: StyleProp<TextStyle>;
   containerStyle?: StyleProp<ViewStyle>;
 }
 

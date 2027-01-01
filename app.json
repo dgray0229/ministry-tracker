@@ -8,7 +8,12 @@
     "scheme": "ministrytracker",
     "userInterfaceStyle": "automatic",
     "ios": {
-      "icon": "./assets/expo.icon"
+      "icon": "./assets/expo.icon",
+      "infoPlist": {
+        "NSFaceIDUsageDescription": "Allow MyTime to unlock return-visit notes with Face ID.",
+        "NSLocationWhenInUseUsageDescription": "Allow MyTime to save GPS coordinates for return visits.",
+        "NSCalendarsUsageDescription": "Allow MyTime to add return-visit reminders to your calendar."
+      }
     },
     "android": {
       "adaptiveIcon": {
@@ -17,7 +22,13 @@
         "backgroundImage": "./assets/images/android-icon-background.png",
         "monochromeImage": "./assets/images/android-icon-monochrome.png"
       },
-      "predictiveBackGestureEnabled": false
+      "predictiveBackGestureEnabled": false,
+      "permissions": [
+        "ACCESS_COARSE_LOCATION",
+        "ACCESS_FINE_LOCATION",
+        "USE_BIOMETRIC",
+        "USE_FINGERPRINT"
+      ]
     },
     "web": {
       "output": "static",
@@ -36,7 +47,15 @@
         }
       ],
       "expo-secure-store",
-      "expo-sharing"
+      "expo-sharing",
+      "expo-notifications",
+      "expo-local-authentication",
+      [
+        "expo-location",
+        {
+          "locationWhenInUsePermission": "Allow MyTime to save GPS coordinates for return visits."
+        }
+      ]
     ],
     "experiments": {
       "typedRoutes": true,

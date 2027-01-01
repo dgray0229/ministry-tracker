@@ -29,7 +29,7 @@ export const FluidBackground: React.FC<FluidBackgroundProps> = ({ children }) =>
         ]}
         start={{ x: 0, y: 0 }}
         end={{ x: 1, y: 1 }}
-        style={StyleSheet.absoluteFillObject}
+        style={StyleSheet.absoluteFill}
       />
       <SafeAreaView style={styles.safeArea}>
         {children}
