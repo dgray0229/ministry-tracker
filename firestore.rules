@@ -3,12 +3,20 @@ service cloud.firestore {
   match /databases/{database}/documents {
     match /users/{userId} {
       allow read, write: if request.auth != null && request.auth.uid == userId;
-      
+
       match /service_logs/{logId} {
         allow read, write: if request.auth != null && request.auth.uid == userId;
       }
-      
+
       match /return_visits/{visitId} {
+        allow read, write: if request.auth != null && request.auth.uid == userId;
+      }
+
+      match /territories/{territoryId} {
+        allow read, write: if request.auth != null && request.auth.uid == userId;
+      }
+
+      match /month_reports/{monthId} {
         allow read, write: if request.auth != null && request.auth.uid == userId;
       }
     }

@@ -1,86 +1,118 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { 
-  View, 
-  Text, 
-  StyleSheet, 
-  ScrollView, 
-  TouchableOpacity, 
-  ActivityIndicator, 
+import {
+  View,
+  Text,
+  StyleSheet,
+  ScrollView,
+  TouchableOpacity,
+  ActivityIndicator,
   Platform,
-  Switch
+  Switch,
 } from 'react-native';
-import { 
-  signInWithEmailAndPassword, 
-  createUserWithEmailAndPassword, 
-  signOut, 
-  onAuthStateChanged 
+import {
+  signInWithEmailAndPassword,
+  createUserWithEmailAndPassword,
+  signOut,
+  onAuthStateChanged,
 } from 'firebase/auth';
-import { 
-  Clock, 
-  BookOpen, 
-  Tv, 
-  Users, 
-  LogOut, 
-  Plus, 
-  Minus, 
-  Play, 
-  Pause, 
-  Square, 
-  Sliders, 
+import {
+  Clock,
+  BookOpen,
+  Users,
+  LogOut,
+  Plus,
+  Minus,
+  Play,
+  Pause,
+  Square,
+  Sliders,
   CloudLightning,
   Sparkles,
   Zap,
-  Bookmark
+  Bookmark,
+  Check,
 } from 'lucide-react-native';
 import { auth } from '../config/firebase';
-import { useSettingsStore } from '../store/useSettingsStore';
-import { useDataStore } from '../store/useDataStore';
+import { useSettingsStore, MinistryRole } from '../store/useSettingsStore';
+import { useDataStore, ServiceLog } from '../store/useDataStore';
 import { FluidBackground } from '../components/FluidBackground';
 import { GlassCard } from '../components/GlassCard';
 import { GlassButton } from '../components/GlassButton';
 import { GlassInput } from '../components/GlassInput';
 import { COLORS } from '../theme';
+import { confirmAction, showAlert } from '../lib/alerts';
+import { saveAppLockPasscode, clearAppLockPasscode } from '../lib/appLock';
+import {
+  ROLE_OPTIONS,
+  cappedCreditHours,
+  currentMonthKey,
+  isPioneerRole,
+  leftoverMinutesFromHours,
+  monthLabel,
+  pioneerCountedHours,
+  preachingHours,
+  previousMonthKey,
+  remainingDaysInMonth,
+  sharedInMinistryForMonth,
+  studiesThisMonth,
+  todayISO,
+  visitsThisMonth,
+} from '../lib/ministry';
 
-// Quick Win: Spiritual Inspiration Scriptures & Topics
 const INSPIRATION_TEMPLATES = [
-  { text: "This good news of the Kingdom will be preached in all the inhabited earth...", ref: "Matthew 24:14", topic: "Kingdom Hope" },
-  { text: "Go therefore and make disciples of people of all the nations...", ref: "Matthew 28:19, 20", topic: "Discipleship" },
-  { text: "Let your words always be gracious, seasoned with salt...", ref: "Colossians 4:6", topic: "Gracious Conversations" },
-  { text: "Always ready to make a defense before everyone that demands of you a reason...", ref: "1 Peter 3:15", topic: "Ready Defense" }
+  { text: 'This good news of the Kingdom will be preached in all the inhabited earth...', ref: 'Matthew 24:14', topic: 'Kingdom Hope' },
+  { text: 'Go therefore and make disciples of people of all the nations...', ref: 'Matthew 28:19, 20', topic: 'Discipleship' },
+  { text: 'Let your words always be gracious, seasoned with salt...', ref: 'Colossians 4:6', topic: 'Gracious Conversations' },
+  { text: 'Always ready to make a defense before everyone that demands of you a reason...', ref: '1 Peter 3:15', topic: 'Ready Defense' },
 ];
 
-// Quick Win: Auto-complete publication tags
-const PUBLICATION_TAGS = ["Watchtower", "Awake!", "Enjoy Life!", "Hope Tract", "Love People", "Bible Studies"];
+const PUBLICATION_TAGS = ['Watchtower', 'Awake!', 'Enjoy Life!', 'Hope Tract', 'Love People', 'Bible Studies'];
+
+const CATEGORY_OPTIONS: { id: ServiceLog['category']; label: string }[] = [
+  { id: 'public', label: 'Preaching' },
+  { id: 'ldc', label: 'LDC credit' },
+  { id: 'remote', label: 'Remote credit' },
+  { id: 'credit', label: 'Other credit' },
+];
 
 export default function HomeScreen() {
-  const { 
-    theme, 
-    role, 
-    monthlyGoalHours, 
-    displayName, 
+  const {
+    theme,
+    role,
+    monthlyGoalHours,
+    displayName,
     setDisplayName,
+    setRole,
     setSyncEnabled,
     loadSettings,
-    
-    // MVP settings
     trackUpToTheMinute,
     stopwatchStartTime,
     stopwatchAccumulatedTime,
     setTrackUpToTheMinute,
     setStopwatchStartTime,
-    setStopwatchAccumulatedTime
+    setStopwatchAccumulatedTime,
+    leftoverMinutes,
+    setLeftoverMinutes,
+    submittedMonths,
+    appLockEnabled,
+    setAppLockEnabled,
+    monthEndReminderEnabled,
+    setMonthEndReminderEnabled,
   } = useSettingsStore();
 
-  const { 
-    logs, 
-    addServiceLog, 
-    deleteServiceLog, 
-    loadLocalData, 
+  const {
+    logs,
+    returnVisits,
+    monthReports,
+    addServiceLog,
+    updateServiceLog,
+    deleteServiceLog,
+    setMonthReport,
+    loadLocalData,
     setupFirestoreSync,
-    isLoading: isSyncingData 
+    isLoading: isSyncingData,
   } = useDataStore();
 
-  // Auth State
   const [isAuthenticated, setIsAuthenticated] = useState<boolean | null>(null);
   const [isLoginMode, setIsLoginMode] = useState(true);
   const [email, setEmail] = useState('');
@@ -90,36 +122,33 @@ export default function HomeScreen() {
   const [isAuthLoading, setIsAuthLoading] = useState(false);
   const [isOfflineOverride, setIsOfflineOverride] = useState(false);
   const [showSettingsPanel, setShowSettingsPanel] = useState(false);
+  const [lockPasscode, setLockPasscode] = useState('');
 
-  // Field Logger States
+  const [logDate, setLogDate] = useState(todayISO());
   const [logHours, setLogHours] = useState(1);
-  const [logMinutes, setLogMinutes] = useState(0); 
+  const [logMinutes, setLogMinutes] = useState(0);
   const [logPlacementsText, setLogPlacementsText] = useState('');
   const [logVideos, setLogVideos] = useState(0);
   const [logNotes, setLogNotes] = useState('');
+  const [logCategory, setLogCategory] = useState<ServiceLog['category']>('public');
+  const [editingLogId, setEditingLogId] = useState<string | null>(null);
   const [isLogging, setIsLogging] = useState(false);
 
-  // Stopwatch UI Timer States
   const [isTimerRunning, setIsTimerRunning] = useState(false);
   const [timerDisplay, setTimerDisplay] = useState('00:00:00');
-  const timerIntervalRef = useRef<NodeJS.Timeout | null>(null);
-
-  // Quick Win: Dynamic Inspiration Scripture selection
+  const timerIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const [currentInspiration, setCurrentInspiration] = useState(INSPIRATION_TEMPLATES[0]);
 
-  // Init Settings and Sync Caches
   useEffect(() => {
     const initApp = async () => {
       await loadSettings();
       await loadLocalData();
-      // Select random inspiration
       const randomIdx = Math.floor(Math.random() * INSPIRATION_TEMPLATES.length);
       setCurrentInspiration(INSPIRATION_TEMPLATES[randomIdx]);
     };
     initApp();
-  }, []);
+  }, [loadSettings, loadLocalData]);
 
-  // Auth listener
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, (user) => {
       if (user) {
@@ -127,14 +156,12 @@ export default function HomeScreen() {
         setSyncEnabled(true);
         const syncCleanup = setupFirestoreSync(user.uid);
         return () => syncCleanup();
-      } else {
-        setIsAuthenticated(false);
       }
+      setIsAuthenticated(false);
     });
     return () => unsubscribe();
-  }, []);
+  }, [setSyncEnabled, setupFirestoreSync]);
 
-  // --- STOPWATCH LOGIC ---
   useEffect(() => {
     if (stopwatchStartTime) {
       setIsTimerRunning(true);
@@ -147,7 +174,6 @@ export default function HomeScreen() {
         setTimerDisplay('00:00:00');
       }
     }
-
     return () => stopStopwatchTick();
   }, [stopwatchStartTime, stopwatchAccumulatedTime]);
 
@@ -156,7 +182,7 @@ export default function HomeScreen() {
     timerIntervalRef.current = setInterval(() => {
       if (stopwatchStartTime) {
         const start = new Date(stopwatchStartTime).getTime();
-        const now = new Date().getTime();
+        const now = Date.now();
         const elapsed = now - start + stopwatchAccumulatedTime;
         setTimerDisplay(formatMsToTimeString(elapsed));
       }
@@ -176,24 +202,47 @@ export default function HomeScreen() {
     const totalMins = Math.floor(totalSecs / 60);
     const mins = totalMins % 60;
     const hrs = Math.floor(totalMins / 60);
-    
-    return [
-      hrs.toString().padStart(2, '0'),
-      mins.toString().padStart(2, '0'),
-      secs.toString().padStart(2, '0')
-    ].join(':');
+    return [hrs, mins, secs].map((value) => value.toString().padStart(2, '0')).join(':');
+  };
+
+  const handleAuth = async () => {
+    if (!email.trim() || !password) {
+      setAuthError('Enter an email and password.');
+      return;
+    }
+    setIsAuthLoading(true);
+    setAuthError('');
+    try {
+      if (isLoginMode) {
+        await signInWithEmailAndPassword(auth, email.trim(), password);
+      } else {
+        await createUserWithEmailAndPassword(auth, email.trim(), password);
+        if (nameInput.trim()) await setDisplayName(nameInput.trim());
+      }
+    } catch (error: any) {
+      setAuthError(error?.message || 'Unable to sign in. Check your details or continue offline.');
+    } finally {
+      setIsAuthLoading(false);
+    }
+  };
+
+  const handleSignOut = async () => {
+    try {
+      if (auth.currentUser) await signOut(auth);
+      setIsOfflineOverride(false);
+      setIsAuthenticated(false);
+    } catch (error: any) {
+      showAlert('Sign out failed', error?.message || 'Unable to sign out.');
+    }
   };
 
   const handleStartTimer = async () => {
-    const start = new Date().toISOString();
-    await setStopwatchStartTime(start);
+    await setStopwatchStartTime(new Date().toISOString());
   };
 
   const handlePauseTimer = async () => {
     if (stopwatchStartTime) {
-      const start = new Date(stopwatchStartTime).getTime();
-      const now = new Date().getTime();
-      const elapsed = now - start;
+      const elapsed = Date.now() - new Date(stopwatchStartTime).getTime();
       await setStopwatchAccumulatedTime(stopwatchAccumulatedTime + elapsed);
       await setStopwatchStartTime(null);
     }
@@ -208,84 +257,105 @@ export default function HomeScreen() {
 
   const handleStopAndLogTimer = async () => {
     let finalElapsed = stopwatchAccumulatedTime;
-    
     if (stopwatchStartTime) {
-      const start = new Date(stopwatchStartTime).getTime();
-      const now = new Date().getTime();
-      finalElapsed += (now - start);
+      finalElapsed += Date.now() - new Date(stopwatchStartTime).getTime();
     }
-
     const totalMins = Math.floor(finalElapsed / 1000 / 60);
-    
     if (totalMins <= 0) {
-      alert("Timer duration is too short to log. Minimum 1 minute required.");
+      showAlert('Timer too short', 'Minimum 1 minute required.');
       return;
     }
-
     if (trackUpToTheMinute) {
-      const loggedHours = Math.floor(totalMins / 60);
-      const loggedMinutes = totalMins % 60;
-      setLogHours(loggedHours);
-      setLogMinutes(loggedMinutes);
+      setLogHours(Math.floor(totalMins / 60));
+      setLogMinutes(totalMins % 60);
     } else {
       const quarters = Math.round(totalMins / 15);
-      const mappedHours = Math.max(0.25, quarters * 0.25);
-      setLogHours(mappedHours);
+      setLogHours(Math.max(0.25, quarters * 0.25));
     }
-
     await handleResetTimer();
-    alert(`Stopwatch logged! Time loaded in form: ${totalMins} minutes.`);
+    showAlert('Stopwatch logged', `Time loaded in form: ${totalMins} minutes.`);
   };
 
-  // --- SUBMIT SERVICE LOG ---
+  const resetLogger = () => {
+    setLogDate(todayISO());
+    setLogHours(1);
+    setLogMinutes(0);
+    setLogPlacementsText('');
+    setLogVideos(0);
+    setLogNotes('');
+    setLogCategory('public');
+    setEditingLogId(null);
+  };
+
+  const computedHours = () => {
+    if (trackUpToTheMinute) return logHours + logMinutes / 60;
+    return logHours;
+  };
+
   const handleLogSubmit = async () => {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(logDate)) {
+      showAlert('Invalid date', 'Use YYYY-MM-DD for the log date.');
+      return;
+    }
     setIsLogging(true);
     try {
-      const today = new Date().toISOString().split('T')[0];
-      
-      let computedHours = logHours;
-      if (trackUpToTheMinute) {
-        computedHours = logHours + (logMinutes / 60);
-      }
-
-      await addServiceLog({
-        date: today,
-        hours: Number(computedHours.toFixed(2)),
+      const payload = {
+        date: logDate,
+        hours: Number(computedHours().toFixed(2)),
         placements: logPlacementsText,
         videos: logVideos,
-        returnVisitsCount: 0,
+        returnVisitsCount: visitsThisMonth(returnVisits, logDate.slice(0, 7)),
         notes: logNotes,
-        category: 'public',
-      });
-
-      // Reset logger fields
-      setLogHours(1);
-      setLogMinutes(0);
-      setLogPlacementsText('');
-      setLogVideos(0);
-      setLogNotes('');
+        category: logCategory,
+      };
+      if (editingLogId) {
+        await updateServiceLog(editingLogId, payload);
+      } else {
+        await addServiceLog(payload);
+      }
+      const monthKey = logDate.slice(0, 7);
+      if (logCategory === 'public' && payload.hours > 0) {
+        await setMonthReport(monthKey, { sharedInMinistry: true });
+      }
+      resetLogger();
     } catch (e) {
       console.error(e);
+      showAlert('Save failed', 'Unable to save this service log.');
     } finally {
       setIsLogging(false);
     }
   };
 
-  // --- Quick Win: Quick Log Preset templates ---
+  const handleEditLog = (log: ServiceLog) => {
+    setEditingLogId(log.id);
+    setLogDate(log.date);
+    setLogCategory(log.category);
+    setLogPlacementsText(log.placements);
+    setLogVideos(log.videos);
+    setLogNotes(log.notes);
+    if (trackUpToTheMinute) {
+      const totalMinutes = Math.round(log.hours * 60);
+      setLogHours(Math.floor(totalMinutes / 60));
+      setLogMinutes(totalMinutes % 60);
+    } else {
+      setLogHours(log.hours);
+    }
+  };
+
   const handleApplyPreset = async (presetHours: number, presetPlacements: string) => {
     setIsLogging(true);
     try {
-      const today = new Date().toISOString().split('T')[0];
       await addServiceLog({
-        date: today,
+        date: logDate || todayISO(),
         hours: presetHours,
         placements: presetPlacements,
         videos: 0,
-        returnVisitsCount: 0,
+        returnVisitsCount: visitsThisMonth(returnVisits, (logDate || todayISO()).slice(0, 7)),
         notes: 'Preaching service preset template log.',
         category: 'public',
       });
-      alert(`Preset log created: ${presetHours} hours logged!`);
+      await setMonthReport((logDate || todayISO()).slice(0, 7), { sharedInMinistry: true });
+      showAlert('Preset saved', `${presetHours} hours logged.`);
     } catch (e) {
       console.error(e);
     } finally {
@@ -293,15 +363,11 @@ export default function HomeScreen() {
     }
   };
 
-  // --- Quick Win: Auto-complete placements quick tag appender ---
   const handleAddPlacementTag = (tag: string) => {
     if (logPlacementsText) {
-      // Append nicely with comma separation
-      setLogPlacementsText(prev => {
+      setLogPlacementsText((prev) => {
         const trimmed = prev.trim();
-        if (trimmed.endsWith(',')) {
-          return `${trimmed} 1 ${tag}`;
-        }
+        if (trimmed.endsWith(',')) return `${trimmed} 1 ${tag}`;
         return `${trimmed}, 1 ${tag}`;
       });
     } else {
@@ -309,35 +375,74 @@ export default function HomeScreen() {
     }
   };
 
-  // --- Quick Win: Force cloud sync handler ---
+  const handleApplyLeftover = async () => {
+    if (leftoverMinutes <= 0) {
+      showAlert('No leftover minutes', 'There are no leftover minutes to add.');
+      return;
+    }
+    if (trackUpToTheMinute) {
+      const total = logHours * 60 + logMinutes + leftoverMinutes;
+      setLogHours(Math.floor(total / 60));
+      setLogMinutes(total % 60);
+    } else {
+      setLogHours(Number((logHours + leftoverMinutes / 60).toFixed(2)));
+    }
+    await setLeftoverMinutes(0);
+  };
+
+  const handleCloseMonth = async () => {
+    const monthKey = currentMonthKey();
+    const monthLogs = logs.filter((log) => log.date.startsWith(monthKey) && log.category === 'public');
+    const hours = preachingHours(monthLogs);
+    const leftover = leftoverMinutesFromHours(hours);
+    await setLeftoverMinutes(leftover);
+    showAlert('Month closed', `${leftover} leftover minutes will carry into the next log.`);
+  };
+
   const handleManualSyncPush = async () => {
     const user = auth.currentUser;
     if (!user) {
-      alert("Please sign in to enable database sync.");
+      showAlert('Sign in required', 'Please sign in to enable database sync.');
       return;
     }
     setupFirestoreSync(user.uid);
-    alert("Live cloud sync synchronizing now...");
+    showAlert('Sync started', 'Live cloud sync is synchronizing now.');
   };
 
-  // --- PLACEMENT TEXT PARSER ---
-  const calculatePlacementsSum = (text: string): number => {
-    if (!text) return 0;
-    const numbers = text.match(/\d+/g);
-    if (numbers) {
-      return numbers.map(Number).reduce((sum, n) => sum + n, 0);
+  const handleToggleAppLock = async (enabled: boolean) => {
+    if (enabled) {
+      if (lockPasscode.trim().length < 4) {
+        showAlert('Passcode needed', 'Enter a passcode of at least 4 digits, then turn the lock on.');
+        return;
+      }
+      await saveAppLockPasscode(lockPasscode.trim());
+      await setAppLockEnabled(true);
+      setLockPasscode('');
+    } else {
+      await clearAppLockPasscode();
+      await setAppLockEnabled(false);
     }
-    return text.trim().split(',').filter(x => x.trim().length > 0).length;
   };
 
-  // --- CUMULATIVE ANALYTICS CALCULATIONS ---
-  const currentMonthStr = new Date().toISOString().slice(0, 7);
-  const currentMonthLogs = logs.filter(log => log.date.startsWith(currentMonthStr));
-  
-  const totalHours = currentMonthLogs.reduce((sum, log) => sum + log.hours, 0);
-  const totalPlacementsCount = currentMonthLogs.reduce((sum, log) => sum + calculatePlacementsSum(log.placements), 0);
-  const totalVideos = currentMonthLogs.reduce((sum, log) => sum + log.videos, 0);
-  const hourProgress = monthlyGoalHours > 0 ? (totalHours / monthlyGoalHours) * 100 : 0;
+  const monthKey = currentMonthKey();
+  const currentMonthLogs = logs.filter((log) => log.date.startsWith(monthKey));
+  const monthPreaching = preachingHours(currentMonthLogs);
+  const monthCredit = cappedCreditHours(currentMonthLogs);
+  const monthCounted = pioneerCountedHours(currentMonthLogs);
+  const studies = studiesThisMonth(returnVisits, monthKey);
+  const visits = visitsThisMonth(returnVisits, monthKey);
+  const shared = sharedInMinistryForMonth(
+    currentMonthLogs,
+    monthKey,
+    monthReports[monthKey]?.sharedInMinistry
+  );
+  const hourProgress = monthlyGoalHours > 0 ? (monthCounted / monthlyGoalHours) * 100 : 0;
+  const remainingHours = Math.max(0, monthlyGoalHours - monthCounted);
+  const pace = remainingHours / remainingDaysInMonth();
+  const pioneer = isPioneerRole(role);
+  const previousMonth = previousMonthKey();
+  const showMonthBanner =
+    new Date().getDate() <= 7 && !submittedMonths.includes(previousMonth);
 
   const isDark = theme === 'dark';
   const currentColors = isDark ? COLORS.dark : COLORS.light;
@@ -350,7 +455,6 @@ export default function HomeScreen() {
     );
   }
 
-  // --- 1. SIGN IN SCREEN ---
   if (!isAuthenticated && !isOfflineOverride) {
     return (
       <FluidBackground>
@@ -370,9 +474,7 @@ export default function HomeScreen() {
               <Text style={[styles.authCardTitle, { color: currentColors.textPrimary }]}>
                 {isLoginMode ? 'Welcome Back' : 'Create Account'}
               </Text>
-
               {authError ? <Text style={styles.errorText}>{authError}</Text> : null}
-
               {!isLoginMode && (
                 <GlassInput
                   placeholder="Your Name"
@@ -382,7 +484,6 @@ export default function HomeScreen() {
                   autoCapitalize="words"
                 />
               )}
-
               <GlassInput
                 placeholder="Email Address"
                 value={email}
@@ -391,7 +492,6 @@ export default function HomeScreen() {
                 autoCapitalize="none"
                 style={styles.authField}
               />
-
               <GlassInput
                 placeholder="Password"
                 value={password}
@@ -400,7 +500,6 @@ export default function HomeScreen() {
                 autoCapitalize="none"
                 style={styles.authField}
               />
-
               {isAuthLoading ? (
                 <ActivityIndicator size="small" color={currentColors.accentPurple} style={styles.authLoader} />
               ) : (
@@ -411,21 +510,14 @@ export default function HomeScreen() {
                   style={styles.authSubmitBtn}
                 />
               )}
-
-              <TouchableOpacity 
-                onPress={() => setIsLoginMode(!isLoginMode)}
-                style={styles.toggleAuthMode}
-              >
+              <TouchableOpacity onPress={() => setIsLoginMode(!isLoginMode)} style={styles.toggleAuthMode}>
                 <Text style={{ color: currentColors.accentCyan, textAlign: 'center' }}>
                   {isLoginMode ? "Don't have an account? Sign Up" : 'Already have an account? Sign In'}
                 </Text>
               </TouchableOpacity>
             </GlassCard>
 
-            <TouchableOpacity 
-              onPress={() => setIsOfflineOverride(true)}
-              style={styles.offlineBtn}
-            >
+            <TouchableOpacity onPress={() => setIsOfflineOverride(true)} style={styles.offlineBtn}>
               <Text style={{ color: currentColors.textSecondary, textDecorationLine: 'underline' }}>
                 Skip Login & Use Offline
               </Text>
@@ -436,29 +528,21 @@ export default function HomeScreen() {
     );
   }
 
-  // --- 2. MAIN APP DASHBOARD SCREEN ---
   return (
     <FluidBackground>
       <ScrollView contentContainerStyle={styles.scrollContent}>
-        
-        {/* Dynamic header greeting */}
         <View style={styles.headerRow}>
           <View>
             <Text style={[styles.greetingText, { color: currentColors.textPrimary }]}>
               Hello, {displayName || auth.currentUser?.email?.split('@')[0] || 'Publisher'}
             </Text>
             <Text style={[styles.roleBadge, { color: currentColors.accentCyan }]}>
-              {role.toUpperCase().replace('-', ' ')}
+              {role.toUpperCase().replace(/-/g, ' ')}
             </Text>
           </View>
           <View style={styles.headerActions}>
-            
-            {/* Quick Win: Online Sync Status indicator and Force Sync trigger */}
             {auth.currentUser ? (
-              <TouchableOpacity 
-                onPress={handleManualSyncPush}
-                style={styles.syncStatusBadge}
-              >
+              <TouchableOpacity onPress={handleManualSyncPush} style={styles.syncStatusBadge}>
                 <View style={[styles.statusIndicatorDot, { backgroundColor: isSyncingData ? '#F59E0B' : '#10B981' }]} />
                 <CloudLightning size={16} color={currentColors.textSecondary} />
               </TouchableOpacity>
@@ -468,21 +552,26 @@ export default function HomeScreen() {
                 <Text style={{ fontSize: 10, color: currentColors.textSecondary }}>Offline</Text>
               </View>
             )}
-
-            <TouchableOpacity 
-              onPress={() => setShowSettingsPanel(!showSettingsPanel)} 
-              style={styles.settingsIconBtn}
-            >
+            <TouchableOpacity onPress={() => setShowSettingsPanel(!showSettingsPanel)} style={styles.settingsIconBtn}>
               <Sliders size={20} color={currentColors.textSecondary} />
             </TouchableOpacity>
-            
             <TouchableOpacity onPress={handleSignOut} style={styles.signOutBtn}>
               <LogOut size={20} color={currentColors.textSecondary} />
             </TouchableOpacity>
           </View>
         </View>
 
-        {/* Quick Win: Beautiful Dynamic Scripture Inspiration Box */}
+        {showMonthBanner ? (
+          <GlassCard style={styles.bannerCard}>
+            <Text style={[styles.bannerTitle, { color: currentColors.textPrimary }]}>
+              {monthLabel(previousMonth)} report is due
+            </Text>
+            <Text style={{ color: currentColors.textSecondary, fontSize: 12 }}>
+              Share last month’s report, then mark it submitted on the Reports tab to stop the reminder.
+            </Text>
+          </GlassCard>
+        ) : null}
+
         <GlassCard style={styles.inspirationCard}>
           <View style={styles.inspirationHeader}>
             <Sparkles size={18} color={currentColors.accentCyan} />
@@ -493,16 +582,33 @@ export default function HomeScreen() {
           <Text style={[styles.inspirationText, { color: currentColors.textPrimary }]}>
             "{currentInspiration.text}"
           </Text>
-          <Text style={[styles.inspirationRef, { color: currentColors.accentPurple }]}>
-            — {currentInspiration.ref}
-          </Text>
+          <Text style={[styles.inspirationRef, { color: currentColors.accentPurple }]}>— {currentInspiration.ref}</Text>
         </GlassCard>
 
-        {/* Dynamic Settings Toggles */}
         {showSettingsPanel && (
           <GlassCard style={styles.settingsPanel}>
-            <Text style={[styles.settingsPanelTitle, { color: currentColors.textPrimary }]}>MVP Settings</Text>
-            
+            <Text style={[styles.settingsPanelTitle, { color: currentColors.textPrimary }]}>Settings</Text>
+            <Text style={[styles.settingLabel, { color: currentColors.textPrimary, marginBottom: 8 }]}>Ministry role</Text>
+            <View style={styles.chipRow}>
+              {ROLE_OPTIONS.map((option) => (
+                <TouchableOpacity
+                  key={option.id}
+                  onPress={() => setRole(option.id as MinistryRole)}
+                  style={[
+                    styles.chip,
+                    {
+                      borderColor: currentColors.glassBorder,
+                      backgroundColor: role === option.id ? currentColors.accentPurple : 'transparent',
+                    },
+                  ]}
+                >
+                  <Text style={{ color: role === option.id ? '#FFF' : currentColors.textPrimary, fontSize: 12 }}>
+                    {option.label}
+                  </Text>
+                </TouchableOpacity>
+              ))}
+            </View>
+
             <View style={styles.settingSwitchRow}>
               <View style={styles.settingSwitchText}>
                 <Text style={[styles.settingLabel, { color: currentColors.textPrimary }]}>Track Up to the Minute</Text>
@@ -517,47 +623,71 @@ export default function HomeScreen() {
                 thumbColor="#f4f3f4"
               />
             </View>
+
+            <View style={styles.settingSwitchRow}>
+              <View style={styles.settingSwitchText}>
+                <Text style={[styles.settingLabel, { color: currentColors.textPrimary }]}>Month-end reminder</Text>
+                <Text style={[styles.settingDesc, { color: currentColors.textSecondary }]}>
+                  Remind me on the 1st until last month’s report is marked submitted.
+                </Text>
+              </View>
+              <Switch
+                value={monthEndReminderEnabled}
+                onValueChange={setMonthEndReminderEnabled}
+                trackColor={{ false: '#767577', true: currentColors.accentCyan }}
+                thumbColor="#f4f3f4"
+              />
+            </View>
+
+            <View style={styles.settingSwitchRow}>
+              <View style={styles.settingSwitchText}>
+                <Text style={[styles.settingLabel, { color: currentColors.textPrimary }]}>Lock return-visit notes</Text>
+                <Text style={[styles.settingDesc, { color: currentColors.textSecondary }]}>
+                  Require a passcode or biometrics before opening contact notes.
+                </Text>
+              </View>
+              <Switch
+                value={appLockEnabled}
+                onValueChange={handleToggleAppLock}
+                trackColor={{ false: '#767577', true: currentColors.accentCyan }}
+                thumbColor="#f4f3f4"
+              />
+            </View>
+            {!appLockEnabled ? (
+              <GlassInput
+                placeholder="New lock passcode"
+                value={lockPasscode}
+                onChangeText={setLockPasscode}
+                secureTextEntry
+                keyboardType="number-pad"
+                style={{ marginTop: 8 }}
+              />
+            ) : null}
           </GlassCard>
         )}
 
-        {/* STOPWATCH TIMER GLASS CARD */}
         <GlassCard style={styles.timerCard}>
           <Text style={[styles.timerHeading, { color: currentColors.textPrimary }]}>Active Field Timer</Text>
           <Text style={[styles.timerDigits, { color: currentColors.textPrimary }]}>{timerDisplay}</Text>
-          
           <View style={styles.timerActions}>
             {!isTimerRunning ? (
-              <TouchableOpacity 
-                onPress={handleStartTimer}
-                style={[styles.timerControlBtn, { backgroundColor: currentColors.accentCyan }]}
-              >
+              <TouchableOpacity onPress={handleStartTimer} style={[styles.timerControlBtn, { backgroundColor: currentColors.accentCyan }]}>
                 <Play size={20} color="#FFF" />
                 <Text style={styles.timerBtnText}>Start Timer</Text>
               </TouchableOpacity>
             ) : (
-              <TouchableOpacity 
-                onPress={handlePauseTimer}
-                style={[styles.timerControlBtn, { backgroundColor: '#F59E0B' }]}
-              >
+              <TouchableOpacity onPress={handlePauseTimer} style={[styles.timerControlBtn, { backgroundColor: '#F59E0B' }]}>
                 <Pause size={20} color="#FFF" />
                 <Text style={styles.timerBtnText}>Pause</Text>
               </TouchableOpacity>
             )}
-
             {(stopwatchStartTime || stopwatchAccumulatedTime > 0) && (
               <>
-                <TouchableOpacity 
-                  onPress={handleStopAndLogTimer}
-                  style={[styles.timerControlBtn, { backgroundColor: currentColors.accentPurple }]}
-                >
+                <TouchableOpacity onPress={handleStopAndLogTimer} style={[styles.timerControlBtn, { backgroundColor: currentColors.accentPurple }]}>
                   <Square size={16} color="#FFF" />
                   <Text style={styles.timerBtnText}>Stop & Log</Text>
                 </TouchableOpacity>
-
-                <TouchableOpacity 
-                  onPress={handleResetTimer}
-                  style={[styles.timerResetBtn, { borderColor: currentColors.glassBorder }]}
-                >
+                <TouchableOpacity onPress={handleResetTimer} style={[styles.timerResetBtn, { borderColor: currentColors.glassBorder }]}>
                   <Text style={{ color: currentColors.textSecondary, fontSize: 13 }}>Reset</Text>
                 </TouchableOpacity>
               </>
@@ -565,124 +695,167 @@ export default function HomeScreen() {
           </View>
         </GlassCard>
 
-        {/* Monthly progress stats gauges */}
         <GlassCard style={styles.statsCard}>
           <Text style={[styles.sectionTitle, { color: currentColors.textPrimary }]}>This Month's Progress</Text>
-          
-          <View style={styles.gaugeRow}>
-            <View style={styles.progressCircleContainer}>
-              <Text style={[styles.progressNumber, { color: currentColors.textPrimary }]}>
-                {totalHours.toFixed(trackUpToTheMinute ? 2 : 1)}
-                <Text style={[styles.progressMax, { color: currentColors.textSecondary }]}>/{monthlyGoalHours}h</Text>
-              </Text>
-              <Text style={[styles.progressLabel, { color: currentColors.textSecondary }]}>Hours Logged</Text>
-            </View>
-            
-            <View style={styles.progressBarContainer}>
-              <View style={[styles.progressBarBg, { backgroundColor: isDark ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.06)' }]}>
-                <View 
-                  style={[
-                    styles.progressBarFill, 
-                    { 
-                      width: `${Math.min(hourProgress, 100)}%`,
-                      backgroundColor: currentColors.accentPurple
-                    }
-                  ]} 
-                />
+          {pioneer ? (
+            <>
+              <View style={styles.gaugeRow}>
+                <View style={styles.progressCircleContainer}>
+                  <Text style={[styles.progressNumber, { color: currentColors.textPrimary }]}>
+                    {monthCounted.toFixed(trackUpToTheMinute ? 2 : 1)}
+                    <Text style={[styles.progressMax, { color: currentColors.textSecondary }]}>/{monthlyGoalHours}h</Text>
+                  </Text>
+                  <Text style={[styles.progressLabel, { color: currentColors.textSecondary }]}>Hours + credit</Text>
+                </View>
+                <View style={styles.progressBarContainer}>
+                  <View style={[styles.progressBarBg, { backgroundColor: isDark ? 'rgba(255,255,255,0.06)' : 'rgba(0,0,0,0.06)' }]}>
+                    <View
+                      style={[
+                        styles.progressBarFill,
+                        { width: `${Math.min(hourProgress, 100)}%`, backgroundColor: currentColors.accentPurple },
+                      ]}
+                    />
+                  </View>
+                  <Text style={[styles.progressPercentText, { color: currentColors.accentCyan }]}>
+                    {Math.round(hourProgress)}% reached · {pace.toFixed(2)}h/day still needed
+                  </Text>
+                </View>
               </View>
-              <Text style={[styles.progressPercentText, { color: currentColors.accentCyan }]}>
-                {Math.round(hourProgress)}% reached
+              <View style={styles.metricsRow}>
+                <View style={styles.metricItem}>
+                  <Clock size={20} color={currentColors.accentCyan} />
+                  <Text style={[styles.metricVal, { color: currentColors.textPrimary }]}>{monthPreaching.toFixed(1)}</Text>
+                  <Text style={[styles.metricLabel, { color: currentColors.textSecondary }]}>Hours</Text>
+                </View>
+                <View style={styles.metricItem}>
+                  <BookOpen size={20} color={currentColors.accentCyan} />
+                  <Text style={[styles.metricVal, { color: currentColors.textPrimary }]}>{monthCredit.toFixed(1)}</Text>
+                  <Text style={[styles.metricLabel, { color: currentColors.textSecondary }]}>Credit</Text>
+                </View>
+                <View style={styles.metricItem}>
+                  <Users size={20} color={currentColors.accentCyan} />
+                  <Text style={[styles.metricVal, { color: currentColors.textPrimary }]}>{studies}</Text>
+                  <Text style={[styles.metricLabel, { color: currentColors.textSecondary }]}>Studies</Text>
+                </View>
+              </View>
+              <Text style={{ color: currentColors.textSecondary, fontSize: 12, marginTop: 12 }}>
+                Leftover minutes: {leftoverMinutes} · Credit cap 55h
               </Text>
-            </View>
-          </View>
-
-          {/* Metrics summary row */}
-          <View style={styles.metricsRow}>
-            <View style={styles.metricItem}>
-              <BookOpen size={20} color={currentColors.accentCyan} />
-              <Text style={[styles.metricVal, { color: currentColors.textPrimary }]}>{totalPlacementsCount}</Text>
-              <Text style={[styles.metricLabel, { color: currentColors.textSecondary }]}>Placements</Text>
-            </View>
-            
-            <View style={styles.metricItem}>
-              <Tv size={20} color={currentColors.accentCyan} />
-              <Text style={[styles.metricVal, { color: currentColors.textPrimary }]}>{totalVideos}</Text>
-              <Text style={[styles.metricLabel, { color: currentColors.textSecondary }]}>Showings</Text>
-            </View>
-
-            <View style={styles.metricItem}>
-              <Users size={20} color={currentColors.accentCyan} />
-              <Text style={[styles.metricVal, { color: currentColors.textPrimary }]}>
-                {logs.length > 0 ? logs[0].returnVisitsCount : 0}
-              </Text>
-              <Text style={[styles.metricLabel, { color: currentColors.textSecondary }]}>Visits</Text>
-            </View>
-          </View>
+              <View style={{ marginTop: 12, gap: 8 }}>
+                <GlassButton title="Add leftover minutes to this log" onPress={handleApplyLeftover} variant="secondary" />
+                <GlassButton title="Close month and carry leftover minutes" onPress={handleCloseMonth} variant="secondary" />
+              </View>
+            </>
+          ) : (
+            <>
+              <View style={styles.publisherToggle}>
+                <View style={{ flex: 1 }}>
+                  <Text style={[styles.settingLabel, { color: currentColors.textPrimary }]}>Shared in ministry</Text>
+                  <Text style={[styles.settingDesc, { color: currentColors.textSecondary }]}>
+                    Publishers report whether they shared in the ministry this month.
+                  </Text>
+                </View>
+                <TouchableOpacity
+                  onPress={() => setMonthReport(monthKey, { sharedInMinistry: !shared })}
+                  style={[
+                    styles.checkBox,
+                    {
+                      borderColor: currentColors.glassBorder,
+                      backgroundColor: shared ? currentColors.accentCyan : 'transparent',
+                    },
+                  ]}
+                >
+                  {shared ? <Check size={14} color="#FFF" /> : null}
+                </TouchableOpacity>
+              </View>
+              <View style={styles.metricsRow}>
+                <View style={styles.metricItem}>
+                  <BookOpen size={20} color={currentColors.accentCyan} />
+                  <Text style={[styles.metricVal, { color: currentColors.textPrimary }]}>{studies}</Text>
+                  <Text style={[styles.metricLabel, { color: currentColors.textSecondary }]}>Studies</Text>
+                </View>
+                <View style={styles.metricItem}>
+                  <Users size={20} color={currentColors.accentCyan} />
+                  <Text style={[styles.metricVal, { color: currentColors.textPrimary }]}>{visits}</Text>
+                  <Text style={[styles.metricLabel, { color: currentColors.textSecondary }]}>Visits</Text>
+                </View>
+                <View style={styles.metricItem}>
+                  <Clock size={20} color={currentColors.accentCyan} />
+                  <Text style={[styles.metricVal, { color: currentColors.textPrimary }]}>{monthPreaching.toFixed(1)}</Text>
+                  <Text style={[styles.metricLabel, { color: currentColors.textSecondary }]}>Hours noted</Text>
+                </View>
+              </View>
+            </>
+          )}
         </GlassCard>
 
-        {/* SERVICE LOGGER WIDGET */}
         <GlassCard style={styles.loggerCard}>
-          <Text style={[styles.loggerTitle, { color: currentColors.textPrimary }]}>Log Today's Service</Text>
-          
-          {/* Hour selection - adapts based on precision trackUpToTheMinute settings */}
+          <Text style={[styles.loggerTitle, { color: currentColors.textPrimary }]}>
+            {editingLogId ? 'Edit Service Log' : 'Log Service'}
+          </Text>
+          <GlassInput
+            placeholder="Date (YYYY-MM-DD)"
+            value={logDate}
+            onChangeText={setLogDate}
+            style={{ marginBottom: 12 }}
+          />
+          <View style={styles.chipRow}>
+            {CATEGORY_OPTIONS.map((option) => (
+              <TouchableOpacity
+                key={option.id}
+                onPress={() => setLogCategory(option.id)}
+                style={[
+                  styles.chip,
+                  {
+                    borderColor: currentColors.glassBorder,
+                    backgroundColor: logCategory === option.id ? currentColors.accentPurple : 'transparent',
+                  },
+                ]}
+              >
+                <Text style={{ color: logCategory === option.id ? '#FFF' : currentColors.textPrimary, fontSize: 12 }}>
+                  {option.label}
+                </Text>
+              </TouchableOpacity>
+            ))}
+          </View>
+
           {!trackUpToTheMinute ? (
-            // 15-Minute Increments mode (0.25, 0.5, 0.75, etc.)
             <View style={styles.stepperContainer}>
               <Text style={[styles.counterLabel, { color: currentColors.textSecondary }]}>Time (15-min intervals)</Text>
               <View style={styles.counterControls}>
-                <TouchableOpacity 
-                  onPress={() => setLogHours(Math.max(0.25, logHours - 0.25))}
-                  style={[styles.counterBtn, { borderColor: currentColors.glassBorder }]}
-                >
+                <TouchableOpacity onPress={() => setLogHours(Math.max(0.25, logHours - 0.25))} style={[styles.counterBtn, { borderColor: currentColors.glassBorder }]}>
                   <Minus size={18} color={currentColors.textPrimary} />
                 </TouchableOpacity>
                 <Text style={[styles.counterValue, { color: currentColors.textPrimary }]}>
                   {logHours.toFixed(2)}h ({Math.round(logHours * 60)}m)
                 </Text>
-                <TouchableOpacity 
-                  onPress={() => setLogHours(logHours + 0.25)}
-                  style={[styles.counterBtn, { borderColor: currentColors.glassBorder }]}
-                >
+                <TouchableOpacity onPress={() => setLogHours(logHours + 0.25)} style={[styles.counterBtn, { borderColor: currentColors.glassBorder }]}>
                   <Plus size={18} color={currentColors.textPrimary} />
                 </TouchableOpacity>
               </View>
             </View>
           ) : (
-            // Up to the Minute mode (Dual selectors)
             <View style={styles.counterRow}>
               <View style={styles.counterBlock}>
                 <Text style={[styles.counterLabel, { color: currentColors.textSecondary }]}>Hours</Text>
                 <View style={styles.counterControls}>
-                  <TouchableOpacity 
-                    onPress={() => setLogHours(Math.max(0, logHours - 1))}
-                    style={[styles.counterBtn, { borderColor: currentColors.glassBorder }]}
-                  >
+                  <TouchableOpacity onPress={() => setLogHours(Math.max(0, logHours - 1))} style={[styles.counterBtn, { borderColor: currentColors.glassBorder }]}>
                     <Minus size={18} color={currentColors.textPrimary} />
                   </TouchableOpacity>
                   <Text style={[styles.counterValue, { color: currentColors.textPrimary }]}>{logHours}</Text>
-                  <TouchableOpacity 
-                    onPress={() => setLogHours(logHours + 1)}
-                    style={[styles.counterBtn, { borderColor: currentColors.glassBorder }]}
-                  >
+                  <TouchableOpacity onPress={() => setLogHours(logHours + 1)} style={[styles.counterBtn, { borderColor: currentColors.glassBorder }]}>
                     <Plus size={18} color={currentColors.textPrimary} />
                   </TouchableOpacity>
                 </View>
               </View>
-
               <View style={styles.counterBlock}>
                 <Text style={[styles.counterLabel, { color: currentColors.textSecondary }]}>Minutes</Text>
                 <View style={styles.counterControls}>
-                  <TouchableOpacity 
-                    onPress={() => setLogMinutes(Math.max(0, logMinutes - 1))}
-                    style={[styles.counterBtn, { borderColor: currentColors.glassBorder }]}
-                  >
+                  <TouchableOpacity onPress={() => setLogMinutes(Math.max(0, logMinutes - 1))} style={[styles.counterBtn, { borderColor: currentColors.glassBorder }]}>
                     <Minus size={18} color={currentColors.textPrimary} />
                   </TouchableOpacity>
                   <Text style={[styles.counterValue, { color: currentColors.textPrimary }]}>{logMinutes}</Text>
-                  <TouchableOpacity 
-                    onPress={() => setLogMinutes(Math.min(59, logMinutes + 1))}
-                    style={[styles.counterBtn, { borderColor: currentColors.glassBorder }]}
-                  >
+                  <TouchableOpacity onPress={() => setLogMinutes(Math.min(59, logMinutes + 1))} style={[styles.counterBtn, { borderColor: currentColors.glassBorder }]}>
                     <Plus size={18} color={currentColors.textPrimary} />
                   </TouchableOpacity>
                 </View>
@@ -690,10 +863,9 @@ export default function HomeScreen() {
             </View>
           )}
 
-          {/* Placements - text-based input instead of simple count spinners */}
           <View style={styles.formGroup}>
             <Text style={[styles.counterLabel, { color: currentColors.textSecondary, marginBottom: 8 }]}>
-              Publications / Placements (Text Input)
+              Publications / Placements (personal notes)
             </Text>
             <GlassInput
               placeholder="e.g. 2 Watchtowers, 1 Hope tract"
@@ -701,13 +873,11 @@ export default function HomeScreen() {
               onChangeText={setLogPlacementsText}
               style={styles.notesInput}
             />
-            
-            {/* Quick Win: Clickable Autocomplete placement tags pills */}
             <View style={styles.autocompleteContainer}>
               <Text style={[styles.tinyHintLabel, { color: currentColors.textSecondary }]}>Tap standard tags to add:</Text>
               <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.tagScroll}>
-                {PUBLICATION_TAGS.map(tag => (
-                  <TouchableOpacity 
+                {PUBLICATION_TAGS.map((tag) => (
+                  <TouchableOpacity
                     key={tag}
                     onPress={() => handleAddPlacementTag(tag)}
                     style={[styles.tagPill, { borderColor: currentColors.glassBorder, backgroundColor: isDark ? 'rgba(255,255,255,0.02)' : 'rgba(0,0,0,0.02)' }]}
@@ -720,31 +890,21 @@ export default function HomeScreen() {
             </View>
           </View>
 
-          {/* Videos showings spinner */}
           <View style={styles.stepperContainer}>
             <Text style={[styles.counterLabel, { color: currentColors.textSecondary }]}>Video Showings</Text>
             <View style={styles.counterControls}>
-              <TouchableOpacity 
-                onPress={() => setLogVideos(Math.max(0, logVideos - 1))}
-                style={[styles.counterBtn, { borderColor: currentColors.glassBorder }]}
-              >
+              <TouchableOpacity onPress={() => setLogVideos(Math.max(0, logVideos - 1))} style={[styles.counterBtn, { borderColor: currentColors.glassBorder }]}>
                 <Minus size={18} color={currentColors.textPrimary} />
               </TouchableOpacity>
               <Text style={[styles.counterValue, { color: currentColors.textPrimary }]}>{logVideos}</Text>
-              <TouchableOpacity 
-                onPress={() => setLogVideos(logVideos + 1)}
-                style={[styles.counterBtn, { borderColor: currentColors.glassBorder }]}
-              >
+              <TouchableOpacity onPress={() => setLogVideos(logVideos + 1)} style={[styles.counterBtn, { borderColor: currentColors.glassBorder }]}>
                 <Plus size={18} color={currentColors.textPrimary} />
               </TouchableOpacity>
             </View>
           </View>
 
-          {/* Notes description input */}
           <View style={styles.formGroup}>
-            <Text style={[styles.counterLabel, { color: currentColors.textSecondary, marginBottom: 8 }]}>
-              Service Log Notes
-            </Text>
+            <Text style={[styles.counterLabel, { color: currentColors.textSecondary, marginBottom: 8 }]}>Service Log Notes</Text>
             <GlassInput
               placeholder="Activity notes (territory, resident discussion details)"
               value={logNotes}
@@ -754,38 +914,31 @@ export default function HomeScreen() {
           </View>
 
           <GlassButton
-            title="Log Active Service"
+            title={editingLogId ? 'Save changes' : 'Log Active Service'}
             onPress={handleLogSubmit}
             variant="accent"
             disabled={isLogging}
             style={styles.submitLogBtn}
           />
+          {editingLogId ? (
+            <GlassButton title="Cancel edit" onPress={resetLogger} variant="secondary" style={{ marginTop: 8 }} />
+          ) : null}
 
-          {/* Quick Win: One-tap Quick-log Preset Templates */}
           <View style={styles.presetBlock}>
             <Text style={[styles.presetBlockTitle, { color: currentColors.textSecondary }]}>One-Tap Log Templates</Text>
             <View style={styles.presetsRow}>
-              <TouchableOpacity 
-                onPress={() => handleApplyPreset(1, '1 Watchtower')}
-                style={[styles.presetBtn, { borderColor: currentColors.glassBorder }]}
-              >
+              <TouchableOpacity onPress={() => handleApplyPreset(1, '1 Watchtower')} style={[styles.presetBtn, { borderColor: currentColors.glassBorder }]}>
                 <Zap size={13} color={currentColors.accentCyan} style={{ marginRight: 4 }} />
                 <Text style={[styles.presetBtnText, { color: currentColors.textPrimary }]}>1h + placement</Text>
               </TouchableOpacity>
-
-              <TouchableOpacity 
-                onPress={() => handleApplyPreset(2, '')}
-                style={[styles.presetBtn, { borderColor: currentColors.glassBorder }]}
-              >
+              <TouchableOpacity onPress={() => handleApplyPreset(2, '')} style={[styles.presetBtn, { borderColor: currentColors.glassBorder }]}>
                 <Zap size={13} color={currentColors.accentCyan} style={{ marginRight: 4 }} />
                 <Text style={[styles.presetBtnText, { color: currentColors.textPrimary }]}>2h (no pl.)</Text>
               </TouchableOpacity>
             </View>
           </View>
-
         </GlassCard>
 
-        {/* Service history list */}
         <View style={styles.historyContainer}>
           <Text style={[styles.historyHeading, { color: currentColors.textPrimary }]}>Service History</Text>
           {currentMonthLogs.length === 0 ? (
@@ -793,492 +946,163 @@ export default function HomeScreen() {
               No service logs recorded for this month.
             </Text>
           ) : (
-            currentMonthLogs.slice().reverse().map(log => (
-              <GlassCard key={log.id} style={styles.historyItemCard}>
-                <View style={styles.historyHeader}>
-                  <Text style={[styles.historyDate, { color: currentColors.textPrimary }]}>{log.date}</Text>
-                  <TouchableOpacity onPress={() => deleteServiceLog(log.id)}>
-                    <Text style={{ color: '#EF4444', fontSize: 13 }}>Delete</Text>
-                  </TouchableOpacity>
-                </View>
-                <View style={styles.historyContent}>
-                  <Text style={[styles.historyStatSnippet, { color: currentColors.textSecondary }]}>
-                    🕒 {log.hours.toFixed(2)}h  •  🎥 {log.videos} showings
-                  </Text>
-                  {log.placements ? (
-                    <Text style={[styles.historyPlacedSnippet, { color: currentColors.accentCyan }]}>
-                      📚 Placed: {log.placements}
+            currentMonthLogs
+              .slice()
+              .sort((a, b) => b.date.localeCompare(a.date))
+              .map((log) => (
+                <GlassCard key={log.id} style={styles.historyItemCard}>
+                  <View style={styles.historyHeader}>
+                    <Text style={[styles.historyDate, { color: currentColors.textPrimary }]}>
+                      {log.date} · {log.category}
                     </Text>
-                  ) : null}
-                  {log.notes ? (
-                    <Text style={[styles.historyNote, { color: currentColors.textSecondary }]}>
-                      "{log.notes}"
+                    <View style={{ flexDirection: 'row', gap: 12 }}>
+                      <TouchableOpacity onPress={() => handleEditLog(log)}>
+                        <Text style={{ color: currentColors.accentCyan, fontSize: 13 }}>Edit</Text>
+                      </TouchableOpacity>
+                      <TouchableOpacity
+                        onPress={() =>
+                          confirmAction('Delete log', 'Remove this service log?', () => {
+                            deleteServiceLog(log.id);
+                          }, 'Delete')
+                        }
+                      >
+                        <Text style={{ color: '#EF4444', fontSize: 13 }}>Delete</Text>
+                      </TouchableOpacity>
+                    </View>
+                  </View>
+                  <View style={styles.historyContent}>
+                    <Text style={[styles.historyStatSnippet, { color: currentColors.textSecondary }]}>
+                      {log.hours.toFixed(2)}h · {log.videos} showings
                     </Text>
-                  ) : null}
-                </View>
-              </GlassCard>
-            ))
+                    {log.placements ? (
+                      <Text style={[styles.historyPlacedSnippet, { color: currentColors.accentCyan }]}>Placed: {log.placements}</Text>
+                    ) : null}
+                    {log.notes ? (
+                      <Text style={[styles.historyNote, { color: currentColors.textSecondary }]}>"{log.notes}"</Text>
+                    ) : null}
+                  </View>
+                </GlassCard>
+              ))
           )}
         </View>
-
       </ScrollView>
     </FluidBackground>
   );
 }
 
 const styles = StyleSheet.create({
-  loadingCenter: {
-    flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  authScroll: {
-    flexGrow: 1,
-    justifyContent: 'center',
-  },
-  authContainer: {
-    paddingHorizontal: 24,
-    paddingVertical: 40,
-    alignItems: 'stretch',
-  },
-  brandHeader: {
-    alignItems: 'center',
-    marginBottom: 32,
-  },
+  loadingCenter: { flex: 1, alignItems: 'center', justifyContent: 'center' },
+  authScroll: { flexGrow: 1, justifyContent: 'center' },
+  authContainer: { paddingHorizontal: 24, paddingVertical: 40, alignItems: 'stretch' },
+  brandHeader: { alignItems: 'center', marginBottom: 32 },
   logoIcon: {
-    width: 72,
-    height: 72,
-    borderRadius: 24,
-    alignItems: 'center',
-    justifyContent: 'center',
-    shadowOffset: { width: 0, height: 8 },
-    shadowOpacity: 0.3,
-    shadowRadius: 16,
-    elevation: 6,
-    marginBottom: 16,
+    width: 72, height: 72, borderRadius: 24, alignItems: 'center', justifyContent: 'center',
+    shadowOffset: { width: 0, height: 8 }, shadowOpacity: 0.3, shadowRadius: 16, elevation: 6, marginBottom: 16,
   },
-  brandTitle: {
-    fontSize: 32,
-    fontWeight: '800',
-    letterSpacing: 0.5,
-  },
-  brandSubtitle: {
-    fontSize: 14,
-    marginTop: 4,
-    textAlign: 'center',
-  },
-  authCard: {
-    padding: 24,
-  },
-  authCardTitle: {
-    fontSize: 20,
-    fontWeight: '700',
-    marginBottom: 20,
-    textAlign: 'center',
-  },
-  authField: {
-    marginBottom: 16,
-  },
-  authSubmitBtn: {
-    marginTop: 8,
-  },
-  authLoader: {
-    marginVertical: 14,
-  },
-  toggleAuthMode: {
-    marginTop: 18,
-    padding: 8,
-  },
-  offlineBtn: {
-    marginTop: 24,
-    alignSelf: 'center',
-    padding: 12,
-  },
-  errorText: {
-    color: '#EF4444',
-    textAlign: 'center',
-    marginBottom: 16,
-    fontSize: 14,
-  },
-  
-  // Dashboard Layout
+  brandTitle: { fontSize: 32, fontWeight: '800', letterSpacing: 0.5 },
+  brandSubtitle: { fontSize: 14, marginTop: 4, textAlign: 'center' },
+  authCard: { padding: 24 },
+  authCardTitle: { fontSize: 20, fontWeight: '700', marginBottom: 20, textAlign: 'center' },
+  authField: { marginBottom: 16 },
+  authSubmitBtn: { marginTop: 8 },
+  authLoader: { marginVertical: 14 },
+  toggleAuthMode: { marginTop: 18, padding: 8 },
+  offlineBtn: { marginTop: 24, alignSelf: 'center', padding: 12 },
+  errorText: { color: '#EF4444', textAlign: 'center', marginBottom: 16, fontSize: 14 },
   scrollContent: {
     paddingHorizontal: 20,
     paddingTop: Platform.OS === 'android' ? 44 : 20,
     paddingBottom: 40,
   },
-  headerRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    marginBottom: 20,
-    marginTop: 8,
-  },
-  headerActions: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
+  headerRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 20, marginTop: 8 },
+  headerActions: { flexDirection: 'row', alignItems: 'center' },
   syncStatusBadge: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: 10,
-    backgroundColor: 'rgba(255,255,255,0.01)',
-    borderWidth: 0.5,
-    borderColor: 'rgba(255,255,255,0.05)',
-    marginRight: 8,
+    flexDirection: 'row', alignItems: 'center', paddingHorizontal: 8, paddingVertical: 4, borderRadius: 10,
+    backgroundColor: 'rgba(255,255,255,0.01)', borderWidth: 0.5, borderColor: 'rgba(255,255,255,0.05)', marginRight: 8,
   },
-  statusIndicatorDot: {
-    width: 6,
-    height: 6,
-    borderRadius: 3,
-    marginRight: 6,
-  },
-  settingsIconBtn: {
-    padding: 8,
-    marginRight: 6,
-  },
-  greetingText: {
-    fontSize: 24,
-    fontWeight: '800',
-  },
-  roleBadge: {
-    fontSize: 12,
-    fontWeight: '700',
-    letterSpacing: 1,
-    marginTop: 2,
-  },
-  signOutBtn: {
-    padding: 8,
-    borderRadius: 12,
-  },
-  
-  // Dynamic Inspiration Board
-  inspirationCard: {
-    marginBottom: 20,
-    padding: 16,
-    borderLeftWidth: 3,
-    borderLeftColor: '#A855F7',
-  },
-  inspirationHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    marginBottom: 8,
-  },
-  inspirationHeadingText: {
-    fontSize: 12,
-    fontWeight: '700',
-    letterSpacing: 0.5,
-    marginLeft: 6,
-  },
-  inspirationText: {
-    fontSize: 14,
-    fontStyle: 'italic',
-    lineHeight: 20,
-  },
-  inspirationRef: {
-    fontSize: 12,
-    fontWeight: '600',
-    marginTop: 6,
-    textAlign: 'right',
-  },
-
-  // Settings Panel
-  settingsPanel: {
-    marginBottom: 20,
-    padding: 16,
-  },
-  settingsPanelTitle: {
-    fontSize: 16,
-    fontWeight: '700',
-    marginBottom: 12,
-  },
-  settingSwitchRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-  },
-  settingSwitchText: {
-    flex: 1,
-    marginRight: 12,
-  },
-  settingLabel: {
-    fontSize: 14,
-    fontWeight: '600',
-  },
-  settingDesc: {
-    fontSize: 11,
-    marginTop: 2,
-  },
-
-  // Stopwatch Timer Card
-  timerCard: {
-    marginBottom: 20,
-    padding: 20,
-    alignItems: 'center',
-  },
-  timerHeading: {
-    fontSize: 14,
-    fontWeight: '600',
-    letterSpacing: 1,
-    textTransform: 'uppercase',
-    opacity: 0.8,
-  },
-  timerDigits: {
-    fontSize: 40,
-    fontWeight: '800',
-    marginVertical: 12,
-    fontVariant: ['tabular-nums'],
-  },
-  timerActions: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  timerControlBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingVertical: 10,
-    paddingHorizontal: 16,
-    borderRadius: 12,
-  },
-  timerResetBtn: {
-    paddingVertical: 10,
-    paddingHorizontal: 14,
-    borderRadius: 12,
-    borderWidth: 1,
-  },
-  timerBtnText: {
-    color: '#FFF',
-    fontSize: 14,
-    fontWeight: '600',
-    marginLeft: 6,
-  },
-  
-  // Stats summary dashboard card
-  statsCard: {
-    marginBottom: 20,
-  },
-  sectionTitle: {
-    fontSize: 18,
-    fontWeight: '700',
-    marginBottom: 16,
-  },
-  gaugeRow: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: 20,
-  },
-  progressCircleContainer: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: 12,
-  },
-  progressNumber: {
-    fontSize: 36,
-    fontWeight: '800',
-  },
-  progressMax: {
-    fontSize: 18,
-    fontWeight: '500',
-  },
-  progressLabel: {
-    fontSize: 13,
-    marginTop: 2,
-  },
-  progressBarContainer: {
-    alignSelf: 'stretch',
-    alignItems: 'center',
-  },
-  progressBarBg: {
-    height: 8,
-    borderRadius: 4,
-    alignSelf: 'stretch',
-    overflow: 'hidden',
-    marginBottom: 6,
-  },
-  progressBarFill: {
-    height: '100%',
-    borderRadius: 4,
-  },
-  progressPercentText: {
-    fontSize: 12,
-    fontWeight: '600',
-  },
+  statusIndicatorDot: { width: 6, height: 6, borderRadius: 3, marginRight: 6 },
+  settingsIconBtn: { padding: 8, marginRight: 6 },
+  greetingText: { fontSize: 24, fontWeight: '800' },
+  roleBadge: { fontSize: 12, fontWeight: '700', letterSpacing: 1, marginTop: 2 },
+  signOutBtn: { padding: 8, borderRadius: 12 },
+  bannerCard: { marginBottom: 16, padding: 16, borderLeftWidth: 3, borderLeftColor: '#F59E0B' },
+  bannerTitle: { fontSize: 14, fontWeight: '700', marginBottom: 4 },
+  inspirationCard: { marginBottom: 20, padding: 16, borderLeftWidth: 3, borderLeftColor: '#A855F7' },
+  inspirationHeader: { flexDirection: 'row', alignItems: 'center', marginBottom: 8 },
+  inspirationHeadingText: { fontSize: 12, fontWeight: '700', letterSpacing: 0.5, marginLeft: 6 },
+  inspirationText: { fontSize: 14, fontStyle: 'italic', lineHeight: 20 },
+  inspirationRef: { fontSize: 12, fontWeight: '600', marginTop: 6, textAlign: 'right' },
+  settingsPanel: { marginBottom: 20, padding: 16 },
+  settingsPanelTitle: { fontSize: 16, fontWeight: '700', marginBottom: 12 },
+  settingSwitchRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginTop: 12 },
+  settingSwitchText: { flex: 1, marginRight: 12 },
+  settingLabel: { fontSize: 14, fontWeight: '600' },
+  settingDesc: { fontSize: 11, marginTop: 2 },
+  chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 12 },
+  chip: { borderWidth: 1, borderRadius: 10, paddingHorizontal: 10, paddingVertical: 6 },
+  timerCard: { marginBottom: 20, padding: 20, alignItems: 'center' },
+  timerHeading: { fontSize: 14, fontWeight: '600', letterSpacing: 1, textTransform: 'uppercase', opacity: 0.8 },
+  timerDigits: { fontSize: 40, fontWeight: '800', marginVertical: 12, fontVariant: ['tabular-nums'] },
+  timerActions: { flexDirection: 'row', alignItems: 'center', gap: 8, flexWrap: 'wrap', justifyContent: 'center' },
+  timerControlBtn: { flexDirection: 'row', alignItems: 'center', paddingVertical: 10, paddingHorizontal: 16, borderRadius: 12 },
+  timerResetBtn: { paddingVertical: 10, paddingHorizontal: 14, borderRadius: 12, borderWidth: 1 },
+  timerBtnText: { color: '#FFF', fontSize: 14, fontWeight: '600', marginLeft: 6 },
+  statsCard: { marginBottom: 20 },
+  sectionTitle: { fontSize: 18, fontWeight: '700', marginBottom: 16 },
+  gaugeRow: { alignItems: 'center', justifyContent: 'center', marginBottom: 20 },
+  progressCircleContainer: { alignItems: 'center', justifyContent: 'center', marginBottom: 12 },
+  progressNumber: { fontSize: 36, fontWeight: '800' },
+  progressMax: { fontSize: 18, fontWeight: '500' },
+  progressLabel: { fontSize: 13, marginTop: 2 },
+  progressBarContainer: { alignSelf: 'stretch', alignItems: 'center' },
+  progressBarBg: { height: 8, borderRadius: 4, alignSelf: 'stretch', overflow: 'hidden', marginBottom: 6 },
+  progressBarFill: { height: '100%', borderRadius: 4 },
+  progressPercentText: { fontSize: 12, fontWeight: '600' },
   metricsRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-around',
-    borderTopWidth: 1,
-    borderTopColor: 'rgba(255,255,255,0.06)',
-    paddingTop: 16,
+    flexDirection: 'row', justifyContent: 'space-around', borderTopWidth: 1,
+    borderTopColor: 'rgba(255,255,255,0.06)', paddingTop: 16,
   },
-  metricItem: {
-    alignItems: 'center',
-  },
-  metricVal: {
-    fontSize: 18,
-    fontWeight: '700',
-    marginTop: 6,
-  },
-  metricLabel: {
-    fontSize: 11,
-    marginTop: 1,
-  },
-  
-  // Logger Card Styles
-  loggerCard: {
-    marginBottom: 24,
-  },
-  loggerTitle: {
-    fontSize: 18,
-    fontWeight: '700',
-    marginBottom: 16,
-  },
-  formGroup: {
-    marginBottom: 14,
-  },
-  stepperContainer: {
-    marginBottom: 14,
-  },
-  counterRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    marginBottom: 14,
-  },
-  counterBlock: {
-    flex: 1,
-    marginHorizontal: 4,
-  },
-  counterLabel: {
-    fontSize: 13,
-    marginBottom: 6,
-    fontWeight: '500',
-  },
+  metricItem: { alignItems: 'center' },
+  metricVal: { fontSize: 18, fontWeight: '700', marginTop: 6 },
+  metricLabel: { fontSize: 11, marginTop: 1 },
+  publisherToggle: { flexDirection: 'row', alignItems: 'center', marginBottom: 16 },
+  checkBox: { width: 24, height: 24, borderRadius: 8, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
+  loggerCard: { marginBottom: 24 },
+  loggerTitle: { fontSize: 18, fontWeight: '700', marginBottom: 16 },
+  formGroup: { marginBottom: 14 },
+  stepperContainer: { marginBottom: 14 },
+  counterRow: { flexDirection: 'row', justifyContent: 'space-between', marginBottom: 14 },
+  counterBlock: { flex: 1, marginHorizontal: 4 },
+  counterLabel: { fontSize: 13, marginBottom: 6, fontWeight: '500' },
   counterControls: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    borderRadius: 12,
-    borderWidth: 1,
-    borderColor: 'rgba(255,255,255,0.06)',
-    backgroundColor: 'rgba(255,255,255,0.01)',
+    flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', borderRadius: 12, borderWidth: 1,
+    borderColor: 'rgba(255,255,255,0.06)', backgroundColor: 'rgba(255,255,255,0.01)',
   },
-  counterBtn: {
-    padding: 12,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  counterValue: {
-    fontSize: 15,
-    fontWeight: '700',
-  },
-  notesInput: {
-    fontSize: 15,
-  },
-  submitLogBtn: {
-    alignSelf: 'stretch',
-    marginTop: 6,
-  },
-  
-  // Autocomplete publication pills
-  autocompleteContainer: {
-    marginTop: 8,
-  },
-  tinyHintLabel: {
-    fontSize: 11,
-    marginBottom: 6,
-    fontWeight: '600',
-  },
-  tagScroll: {
-    paddingVertical: 2,
-  },
-  tagPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingVertical: 6,
-    paddingHorizontal: 12,
-    borderRadius: 10,
-    borderWidth: 1,
-    marginRight: 6,
-  },
-  tagPillText: {
-    fontSize: 12,
-    fontWeight: '600',
-  },
-
-  // Templates
-  presetBlock: {
-    marginTop: 18,
-    borderTopWidth: 1,
-    borderTopColor: 'rgba(255,255,255,0.06)',
-    paddingTop: 14,
-  },
-  presetBlockTitle: {
-    fontSize: 12,
-    fontWeight: '600',
-    marginBottom: 8,
-  },
-  presetsRow: {
-    flexDirection: 'row',
-    gap: 8,
-  },
+  counterBtn: { padding: 12, alignItems: 'center', justifyContent: 'center' },
+  counterValue: { fontSize: 15, fontWeight: '700' },
+  notesInput: { fontSize: 15 },
+  submitLogBtn: { alignSelf: 'stretch', marginTop: 6 },
+  autocompleteContainer: { marginTop: 8 },
+  tinyHintLabel: { fontSize: 11, marginBottom: 6, fontWeight: '600' },
+  tagScroll: { paddingVertical: 2 },
+  tagPill: { flexDirection: 'row', alignItems: 'center', paddingVertical: 6, paddingHorizontal: 12, borderRadius: 10, borderWidth: 1, marginRight: 6 },
+  tagPillText: { fontSize: 12, fontWeight: '600' },
+  presetBlock: { marginTop: 18, borderTopWidth: 1, borderTopColor: 'rgba(255,255,255,0.06)', paddingTop: 14 },
+  presetBlockTitle: { fontSize: 12, fontWeight: '600', marginBottom: 8 },
+  presetsRow: { flexDirection: 'row', gap: 8 },
   presetBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingVertical: 8,
-    paddingHorizontal: 12,
-    borderRadius: 10,
-    borderWidth: 1,
+    flexDirection: 'row', alignItems: 'center', paddingVertical: 8, paddingHorizontal: 12, borderRadius: 10, borderWidth: 1,
     backgroundColor: 'rgba(255,255,255,0.01)',
   },
-  presetBtnText: {
-    fontSize: 12,
-    fontWeight: '600',
-  },
-  
-  // History items list
-  historyContainer: {
-    marginTop: 8,
-  },
-  historyHeading: {
-    fontSize: 18,
-    fontWeight: '700',
-    marginBottom: 12,
-  },
-  emptyHistory: {
-    textAlign: 'center',
-    paddingVertical: 32,
-    fontSize: 14,
-  },
-  historyItemCard: {
-    marginBottom: 12,
-    padding: 14,
-  },
-  historyHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    marginBottom: 6,
-  },
-  historyDate: {
-    fontSize: 14,
-    fontWeight: '600',
-  },
-  historyContent: {
-    marginTop: 2,
-  },
-  historyStatSnippet: {
-    fontSize: 13,
-  },
-  historyPlacedSnippet: {
-    fontSize: 13,
-    fontWeight: '600',
-    marginVertical: 4,
-  },
-  historyNote: {
-    fontSize: 12,
-    fontStyle: 'italic',
-    marginTop: 4,
-  },
+  presetBtnText: { fontSize: 12, fontWeight: '600' },
+  historyContainer: { marginTop: 8 },
+  historyHeading: { fontSize: 18, fontWeight: '700', marginBottom: 12 },
+  emptyHistory: { textAlign: 'center', paddingVertical: 32, fontSize: 14 },
+  historyItemCard: { marginBottom: 12, padding: 14 },
+  historyHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 6 },
+  historyDate: { fontSize: 14, fontWeight: '600' },
+  historyContent: { marginTop: 2 },
+  historyStatSnippet: { fontSize: 13 },
+  historyPlacedSnippet: { fontSize: 13, fontWeight: '600', marginVertical: 4 },
+  historyNote: { fontSize: 12, fontStyle: 'italic', marginTop: 4 },
 });
